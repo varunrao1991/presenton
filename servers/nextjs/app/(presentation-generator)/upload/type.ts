@@ -120,14 +120,11 @@ export enum LanguageType {
 }
 
 export interface PresentationConfig {
-  slides: string | null;
   language: LanguageType | null;
   prompt: string;
   tone: ToneType;
   verbosity: VerbosityType;
   instructions: string;
-  includeTableOfContents: boolean;
-  includeTitleSlide: boolean;
   webSearch: boolean;
 }
 
@@ -145,4 +142,3 @@ export enum VerbosityType {
   Standard = "standard",
   Text_Heavy = "text-heavy",
 }
-

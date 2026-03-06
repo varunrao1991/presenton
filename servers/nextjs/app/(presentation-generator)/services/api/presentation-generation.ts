@@ -38,80 +38,6 @@ export class PresentationGenerationApi {
     }
   }
 
-  static async decomposeDocuments(documentKeys: string[]) {
-    try {
-      const response = await fetch(
-        `/api/v1/ppt/files/decompose`,
-        {
-          method: "POST",
-          headers: getHeader(),
-          body: JSON.stringify({
-            file_paths: documentKeys,
-          }),
-          cache: "no-cache",
-        }
-      );
-      
-      return await ApiResponseHandler.handleResponse(response, "Failed to decompose documents");
-    } catch (error) {
-      console.error("Error in Decompose Files", error);
-      throw error;
-    }
-  }
- 
-  static async createPresentation({
-    content,
-    n_slides,
-    file_paths,
-    language,
-    tone,
-    verbosity,
-    instructions,
-    include_table_of_contents,
-    include_title_slide,
-    web_search,
-    
-  }: {
-    content: string;
-    n_slides: number | null;
-    file_paths?: string[];
-    language: string | null;
-    tone?: string | null;
-    verbosity?: string | null;
-    instructions?: string | null;
-    include_table_of_contents?: boolean;
-    include_title_slide?: boolean;
-    web_search?: boolean;
-  }) {
-    try {
-      const response = await fetch(
-        `/api/v1/ppt/presentation/create`,
-        {
-          method: "POST",
-          headers: getHeader(),
-          body: JSON.stringify({
-            content,
-            n_slides,
-            file_paths,
-            language,
-            tone,
-            verbosity,
-            instructions,
-            include_table_of_contents,
-            include_title_slide,
-            web_search,
-          }),
-          cache: "no-cache",
-        }
-      );
-      
-      return await ApiResponseHandler.handleResponse(response, "Failed to create presentation");
-    } catch (error) {
-      console.error("error in presentation creation", error);
-      throw error;
-    }
-  }
-
   static async generatePresentation({
     content,
     file_paths,
@@ -225,25 +151,6 @@ export class PresentationGenerationApi {
     }
   }
 
-  static async presentationPrepare(presentationData: any) {
-    try {
-      const response = await fetch(
-        `/api/v1/ppt/presentation/prepare`,
-        {
-          method: "POST",
-          headers: getHeader(),
-          body: JSON.stringify(presentationData),
-          cache: "no-cache",
-        }
-      );
-      
-      return await ApiResponseHandler.handleResponse(response, "Failed to prepare presentation");
-    } catch (error) {
-      console.error("error in data generation", error);
-      throw error;
-    }
-  }
-  
   // IMAGE AND ICON SEARCH
   
   

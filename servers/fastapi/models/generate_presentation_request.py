@@ -7,9 +7,8 @@ from models.presentation_layout import PresentationLayoutModel
 
 
 class GeneratePresentationRequest(BaseModel):
-    content: str = Field(..., description="The content for generating the presentation")
-    slides_markdown: Optional[List[str]] = Field(
-        default=None, description="The markdown for the slides"
+    content: str = Field(
+        default="", description="The content for generating the presentation"
     )
     instructions: Optional[str] = Field(
         default=None, description="The instruction for generating the presentation"
@@ -19,22 +18,11 @@ class GeneratePresentationRequest(BaseModel):
         default=Verbosity.STANDARD, description="How verbose the presentation should be"
     )
     web_search: bool = Field(default=False, description="Whether to enable web search")
-    n_slides: int = Field(default=8, description="Number of slides to generate")
     language: str = Field(
         default="English", description="Language for the presentation"
     )
-    layout: Optional[PresentationLayoutModel] = Field(
-        default=None,
-        description="Explicit ordered layout plan to generate against",
-    )
-    template: str = Field(
-        default="general", description="Template to use for the presentation"
-    )
-    include_table_of_contents: bool = Field(
-        default=False, description="Whether to include a table of contents"
-    )
-    include_title_slide: bool = Field(
-        default=True, description="Whether to include a title slide"
+    layout: PresentationLayoutModel = Field(
+        ..., description="Explicit ordered layout plan to generate against"
     )
     files: Optional[List[str]] = Field(
         default=None, description="Files to use for the presentation"

@@ -64,10 +64,18 @@ def get_system_prompt(
     """
 
 
-def get_user_prompt(outline: str, language: str):
+def get_user_prompt(
+    outline: str,
+    language: str,
+    slide_layout: SlideLayoutModel,
+):
     return f"""
         ## Current Date and Time
         {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}
+
+        ## Target Slide Slot
+        - Slot Name: {slide_layout.name or slide_layout.id}
+        - Slot Description: {slide_layout.description or ""}
 
         ## Icon Query And Image Prompt Language
         English
@@ -77,12 +85,16 @@ def get_user_prompt(outline: str, language: str):
 
         ## Slide Outline
         {outline}
+
+        ## Alignment Rule
+        Generate content only for the target slide slot above. Do not reuse content meant for another slide in the sequence.
     """
 
 
 def get_messages(
     outline: str,
     language: str,
+    slide_layout: SlideLayoutModel,
     tone: Optional[str] = None,
     verbosity: Optional[str] = None,
     instructions: Optional[str] = None,
@@ -93,7 +105,7 @@ def get_messages(
             content=get_system_prompt(tone, verbosity, instructions),
         ),
         LLMUserMessage(
-            content=get_user_prompt(outline, language),
+            content=get_user_prompt(outline, language, slide_layout),
         ),
     ]
 
@@ -128,6 +140,7 @@ async def get_slide_content_from_type_and_outline(
     messages = get_messages(
         outline.content,
         language,
+        slide_layout,
         tone,
         verbosity,
         instructions,

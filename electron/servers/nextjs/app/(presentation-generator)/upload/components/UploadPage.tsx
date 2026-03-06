@@ -1,22 +1,9 @@
-/**
- * UploadPage Component
- * 
- * This component handles the presentation generation upload process, allowing users to:
- * - Configure presentation settings (slides, language)
- * - Input prompts
- * - Upload supporting documents
- * 
- * @component
- */
-
 "use client";
-import React, { useState } from "react";
+
+import React, { useMemo, useState } from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { useDispatch } from "react-redux";
-import { clearOutlines, setPresentationId } from "@/store/slices/presentationGeneration";
-import { ConfigurationSelects } from "./ConfigurationSelects";
 import { PromptInput } from "./PromptInput";
-import {  LanguageType, PresentationConfig, ToneType, VerbosityType } from "../type";
+import { LanguageType, PresentationConfig, ToneType, VerbosityType } from "../type";
 import SupportingDoc from "./SupportingDoc";
 import { Button } from "@/components/ui/button";
 import { ChevronRight } from "lucide-react";
@@ -24,10 +11,13 @@ import { toast } from "sonner";
 import { PresentationGenerationApi } from "../../services/api/presentation-generation";
 import { OverlayLoader } from "@/components/ui/overlay-loader";
 import Wrapper from "@/components/Wrapper";
-import { setPptGenUploadState } from "@/store/slices/presentationGenUpload";
 import { trackEvent, MixpanelEvent } from "@/utils/mixpanel";
+import { ConfigurationSelects } from "./ConfigurationSelects";
+import TemplateFlowConfigurator from "./TemplateFlowConfigurator";
+import { buildOrderedLayoutFromFlow, getEnabledTemplateFlow, getTemplateFlow, TemplateFlowStep } from "@/app/presentation-templates/flow";
+import { defaultTemplates } from "@/app/presentation-templates";
+import { TemplateLayoutsWithSettings } from "@/app/presentation-templates/utils";
 
-// Types for loading state
 interface LoadingState {
   isLoading: boolean;
   message: string;
@@ -39,22 +29,20 @@ interface LoadingState {
 const UploadPage = () => {
   const router = useRouter();
   const pathname = usePathname();
-  const dispatch = useDispatch();
+  const defaultTemplate = useMemo(
+    () => defaultTemplates.find((template) => template.settings.default) ?? defaultTemplates[0],
+    []
+  );
 
-  // State management
   const [files, setFiles] = useState<File[]>([]);
   const [config, setConfig] = useState<PresentationConfig>({
-    slides: "8",
     language: LanguageType.English,
     prompt: "",
     tone: ToneType.Default,
     verbosity: VerbosityType.Standard,
     instructions: "",
-    includeTableOfContents: false,
-    includeTitleSlide: false,
     webSearch: false,
   });
-
   const [loadingState, setLoadingState] = useState<LoadingState>({
     isLoading: false,
     message: "",
@@ -62,124 +50,113 @@ const UploadPage = () => {
     showProgress: false,
     extra_info: "",
   });
+  const [selectedTemplate, setSelectedTemplate] = useState<TemplateLayoutsWithSettings | null>(defaultTemplate);
+  const [selectedFlow, setSelectedFlow] = useState<TemplateFlowStep[]>(
+    defaultTemplate ? getTemplateFlow(defaultTemplate) : []
+  );
 
-  /**
-   * Updates the presentation configuration
-   * @param key - Configuration key to update
-   * @param value - New value for the configuration
-   */
-  const handleConfigChange = (key: keyof PresentationConfig, value: string) => {
+  const handleConfigChange = (key: keyof PresentationConfig, value: any) => {
     setConfig((prev) => ({ ...prev, [key]: value }));
   };
 
-  /**
-   * Validates the current configuration and files
-   * @returns boolean indicating if the configuration is valid
-   */
   const validateConfiguration = (): boolean => {
-    if (!config.language || !config.slides) {
-      toast.error("Please select number of Slides & Language");
+    if (!config.language) {
+      toast.error("Please select a language");
       return false;
     }
 
     if (!config.prompt.trim() && files.length === 0) {
-      toast.error("No Prompt or Document Provided");
+      toast.error("Add presentation context or attach supporting documents");
       return false;
     }
+
+    if (!selectedTemplate) {
+      toast.error("Please select a template");
+      return false;
+    }
+
+    if (getEnabledTemplateFlow(selectedFlow).length < 2) {
+      toast.error("Keep at least two slides in the template flow");
+      return false;
+    }
+
     return true;
   };
 
-  /**
-   * Handles the presentation generation process
-   */
+  const handleTemplateSelect = (template: TemplateLayoutsWithSettings) => {
+    setSelectedTemplate(template);
+    setSelectedFlow(getTemplateFlow(template));
+  };
+
+  const handleToggleStep = (stepId: string, enabled: boolean) => {
+    setSelectedFlow((prev) =>
+      prev.map((step) =>
+        step.id === stepId && !step.required ? { ...step, enabled } : step
+      )
+    );
+  };
+
+  const handleMoveStep = (stepId: string, direction: "up" | "down") => {
+    setSelectedFlow((prev) => {
+      const index = prev.findIndex((step) => step.id === stepId);
+      if (index === -1) {
+        return prev;
+      }
+
+      const targetIndex = direction === "up" ? index - 1 : index + 1;
+      if (targetIndex < 0 || targetIndex >= prev.length) {
+        return prev;
+      }
+
+      const next = [...prev];
+      const [step] = next.splice(index, 1);
+      next.splice(targetIndex, 0, step);
+      return next.map((item, order) => ({ ...item, order }));
+    });
+  };
+
   const handleGeneratePresentation = async () => {
     if (!validateConfiguration()) return;
 
     try {
-      const hasUploadedAssets = files.length > 0;
-
-      if (hasUploadedAssets) {
-        await handleDocumentProcessing();
-      } else {
-        await handleDirectPresentationGeneration();
-      }
+      await handlePresentationGeneration();
     } catch (error) {
       handleGenerationError(error);
     }
   };
 
-  /**
-   * Handles document processing
-   */
-  const handleDocumentProcessing = async () => {
+  const handlePresentationGeneration = async () => {
     setLoadingState({
       isLoading: true,
-      message: "Processing documents...",
+      message: "Generating presentation from template...",
       showProgress: true,
       duration: 90,
-      extra_info: files.length > 0 ? "It might take a few minutes for large documents." : "",
+      extra_info: files.length > 0 ? "Documents are being processed together with the template flow." : "",
     });
 
-    let documents = [];
+    let documentPaths: string[] = [];
 
     if (files.length > 0) {
       trackEvent(MixpanelEvent.Upload_Upload_Documents_API_Call);
-      const uploadResponse = await PresentationGenerationApi.uploadDoc(files);
-      documents = uploadResponse;
+      documentPaths = await PresentationGenerationApi.uploadDoc(files);
     }
 
-    const promises: Promise<any>[] = [];
-
-    if (documents.length > 0) {
-      trackEvent(MixpanelEvent.Upload_Decompose_Documents_API_Call);
-      promises.push(PresentationGenerationApi.decomposeDocuments(documents));
-    }
-    const responses = await Promise.all(promises);
-    dispatch(setPptGenUploadState({
-      config,
-      files: responses,
-    }));
-    dispatch(clearOutlines())
-    trackEvent(MixpanelEvent.Navigation, { from: pathname, to: "/documents-preview" });
-    router.push("/documents-preview");
-  };
-
-  /**
-   * Handles direct presentation generation without documents
-   */
-  const handleDirectPresentationGeneration = async () => {
-    setLoadingState({
-      isLoading: true,
-      message: "Generating outlines...",
-      showProgress: true,
-      duration: 30,
-    });
-
-    // Use the first available layout group for direct generation
     trackEvent(MixpanelEvent.Upload_Create_Presentation_API_Call);
-    const createResponse = await PresentationGenerationApi.createPresentation({
-      content: config?.prompt ?? "",
-      n_slides: config?.slides ? parseInt(config.slides) : null,
-      file_paths: [],
-      language: config?.language ?? "",
-      tone: config?.tone,
-      verbosity: config?.verbosity,
-      instructions: config?.instructions || null,
-      include_table_of_contents: !!config?.includeTableOfContents,
-      include_title_slide: !!config?.includeTitleSlide,
-      web_search: !!config?.webSearch,
+    const response = await PresentationGenerationApi.generatePresentation({
+      content: config.prompt ?? "",
+      file_paths: documentPaths,
+      language: config.language ?? "",
+      tone: config.tone,
+      verbosity: config.verbosity,
+      instructions: config.instructions || null,
+      web_search: !!config.webSearch,
+      layout: buildOrderedLayoutFromFlow(selectedTemplate!, selectedFlow),
     });
 
-
-    dispatch(setPresentationId(createResponse.id));
-    dispatch(clearOutlines())
-    trackEvent(MixpanelEvent.Navigation, { from: pathname, to: "/outline" });
-    router.push("/outline");
+    trackEvent(MixpanelEvent.Navigation, { from: pathname, to: response.edit_path });
+    router.push(response.edit_path);
   };
 
-  /**
-   * Handles errors during presentation generation
-   */
   const handleGenerationError = (error: any) => {
     console.error("Error in upload page", error);
     setLoadingState({
@@ -194,7 +171,7 @@ const UploadPage = () => {
   };
 
   return (
-    <Wrapper className="pb-10 lg:max-w-[70%] xl:max-w-[65%]">
+    <Wrapper className="pb-10 lg:max-w-[82%] 2xl:max-w-[88rem]">
       <OverlayLoader
         show={loadingState.isLoading}
         text={loadingState.message}
@@ -202,34 +179,66 @@ const UploadPage = () => {
         duration={loadingState.duration}
         extra_info={loadingState.extra_info}
       />
-      <div className="flex flex-col gap-4 md:items-center md:flex-row justify-between py-4">
-        <p></p>
-        <ConfigurationSelects
-          config={config}
-          onConfigChange={handleConfigChange}
-        />
-      </div>
 
-      <div className="relative">
-        <PromptInput
-          value={config.prompt}
-          onChange={(value) => handleConfigChange("prompt", value)}
-          data-testid="prompt-input"
-        />
+      <div className="rounded-2xl border border-slate-200/70 bg-white/80 shadow-sm backdrop-blur supports-[backdrop-filter]:bg-white/60">
+        <div className="flex flex-col gap-4 justify-between p-4 md:flex-row md:items-center">
+          <div>
+            <h2 className="text-lg font-unbounded tracking-tight text-slate-900">Configuration</h2>
+            <p className="text-sm text-slate-500 font-syne">
+              Define the presentation context, choose a built-in template, and generate the entire deck in template order.
+            </p>
+          </div>
+          <ConfigurationSelects
+            config={config}
+            onConfigChange={handleConfigChange}
+          />
+        </div>
+        <div className="border-t border-slate-200/70" />
+
+        <div className="p-4 md:p-6">
+          <h3 className="mb-2 text-base font-normal font-unbounded text-slate-900">Content</h3>
+          <div className="relative">
+            <PromptInput
+              value={config.prompt}
+              onChange={(value) => handleConfigChange("prompt", value)}
+              data-testid="prompt-input"
+            />
+          </div>
+        </div>
+        <div className="border-t border-slate-200/70" />
+
+        <div className="p-4 md:p-6">
+          <TemplateFlowConfigurator
+            selectedTemplateId={selectedTemplate?.id ?? null}
+            selectedFlow={selectedFlow}
+            onSelectTemplate={handleTemplateSelect}
+            onToggleStep={handleToggleStep}
+            onMoveStep={handleMoveStep}
+          />
+        </div>
+        <div className="border-t border-slate-200/70" />
+
+        <div className="p-4 md:p-6">
+          <h3 className="mb-2 text-base font-normal font-unbounded text-slate-900">Attachments (optional)</h3>
+          <SupportingDoc
+            files={[...files]}
+            onFilesChange={setFiles}
+            data-testid="file-upload-input"
+          />
+        </div>
+        <div className="border-t border-slate-200/70" />
+
+        <div className="p-4 md:p-6">
+          <Button
+            onClick={handleGeneratePresentation}
+            className="w-full rounded-[32px] bg-[#5141e5] py-6 text-xl font-semibold text-white transition-colors duration-300 hover:bg-[#5141e5]/80 font-instrument_sans"
+            data-testid="next-button"
+          >
+            <span>Generate Presentation</span>
+            <ChevronRight className="!h-6 !w-6" />
+          </Button>
+        </div>
       </div>
-      <SupportingDoc
-        files={[...files]}
-        onFilesChange={setFiles}
-        data-testid="file-upload-input"
-      />
-      <Button
-        onClick={handleGeneratePresentation}
-        className="w-full rounded-[32px] flex items-center justify-center py-6 bg-[#5141e5] text-white font-instrument_sans font-semibold text-xl hover:bg-[#5141e5]/80 transition-colors duration-300"
-        data-testid="next-button"
-      >
-        <span>Next</span>
-        <ChevronRight className="!w-6 !h-6" />
-      </Button>
     </Wrapper>
   );
 };

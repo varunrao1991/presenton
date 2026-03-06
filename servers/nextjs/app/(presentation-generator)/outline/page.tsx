@@ -1,7 +1,5 @@
-import React from 'react'
-import Header from '@/app/(presentation-generator)/(dashboard)/dashboard/components/Header'
+import { redirect } from "next/navigation";
 import { Metadata } from 'next'
-import OutlinePage from './components/OutlinePage'
 export const metadata: Metadata = {
   title: "Outline Presentation",
   description: "Customize and organize your presentation outline. Drag and drop slides, add charts, and generate your presentation with ease.",
@@ -22,12 +20,7 @@ export const metadata: Metadata = {
   ]
 }
 const page = () => {
-  return (
-    <div className='relative min-h-screen'>
-      <Header />
-      <OutlinePage />
-    </div>
-  )
+  redirect("/upload");
 }
 
 export default page

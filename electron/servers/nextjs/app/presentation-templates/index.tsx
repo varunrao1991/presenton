@@ -416,6 +416,12 @@ export const templates: TemplateLayoutsWithSettings[] = [
 
 ];
 
+export const DEFAULT_TEMPLATE_IDS = ["general", "modern", "standard", "swift"] as const;
+
+export const defaultTemplates: TemplateLayoutsWithSettings[] = templates.filter((template) =>
+    DEFAULT_TEMPLATE_IDS.includes(template.id as (typeof DEFAULT_TEMPLATE_IDS)[number])
+);
+
 // Helper to get templates by group ID
 export function getTemplatesByTemplateName(templateId: string): TemplateWithData[] {
     const template = templates.find((t) => t.id === templateId);

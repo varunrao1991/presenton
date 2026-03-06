@@ -31,86 +31,85 @@ interface FlowClassification {
     defaultEnabled: boolean;
 }
 
+type FlowOverride = Partial<FlowClassification>;
+
+// Template-specific overrides belong here. Use the fully qualified layout id,
+// for example "modern:intro-slide", to force a given layout to be locked or
+// reprioritized without relying on the name/description heuristic.
+const FLOW_OVERRIDES_BY_LAYOUT_ID: Record<string, FlowOverride> = {};
+
 function classifyLayout(layout: TemplateWithData): FlowClassification {
     const haystack = `${layout.layoutName} ${layout.layoutDescription}`.toLowerCase();
+    let classification: FlowClassification;
 
     if (/(intro|title|cover|opening|hero)/.test(haystack)) {
-        return {
+        classification = {
             role: "intro",
             order: 10,
             required: true,
             defaultEnabled: true,
         };
-    }
-
-    if (/(table of contents|tableofcontents|agenda|contents)/.test(haystack)) {
-        return {
+    } else if (/(table of contents|tableofcontents|agenda|contents)/.test(haystack)) {
+        classification = {
             role: "agenda",
             order: 20,
             required: false,
-            defaultEnabled: false,
+            defaultEnabled: true,
         };
-    }
-
-    if (/(contact|thank you|thankyou|closing|footer)/.test(haystack)) {
-        return {
+    } else if (/(contact|thank you|thankyou|closing|footer)/.test(haystack)) {
+        classification = {
             role: "closing",
             order: 100,
             required: false,
             defaultEnabled: true,
         };
-    }
-
-    if (/(team|member|contact cards|contact list)/.test(haystack)) {
-        return {
+    } else if (/(team|member|contact cards|contact list)/.test(haystack)) {
+        classification = {
             role: "team",
             order: 90,
             required: false,
-            defaultEnabled: false,
+            defaultEnabled: true,
         };
-    }
-
-    if (/(quote)/.test(haystack)) {
-        return {
+    } else if (/(quote)/.test(haystack)) {
+        classification = {
             role: "story",
             order: 80,
             required: false,
-            defaultEnabled: false,
+            defaultEnabled: true,
         };
-    }
-
-    if (/(timeline|steps|process)/.test(haystack)) {
-        return {
+    } else if (/(timeline|steps|process)/.test(haystack)) {
+        classification = {
             role: "process",
             order: 60,
             required: false,
             defaultEnabled: true,
         };
-    }
-
-    if (/(chart|table|metric|metrics|kpi|comparison|data|funnel|donut|radial|snapshot|grid)/.test(haystack)) {
-        return {
+    } else if (/(chart|table|metric|metrics|kpi|comparison|data|funnel|donut|radial|snapshot|grid)/.test(haystack)) {
+        classification = {
             role: "analysis",
             order: 50,
             required: false,
             defaultEnabled: true,
         };
-    }
-
-    if (/(bullet|description|headline|image|icon|list|text|challenge|outcome)/.test(haystack)) {
-        return {
+    } else if (/(bullet|description|headline|image|icon|list|text|challenge|outcome)/.test(haystack)) {
+        classification = {
             role: "overview",
             order: 40,
+            required: false,
+            defaultEnabled: true,
+        };
+    } else {
+        classification = {
+            role: "overview",
+            order: 70,
             required: false,
             defaultEnabled: true,
         };
     }
 
     return {
-        role: "overview",
-        order: 70,
-        required: false,
-        defaultEnabled: true,
+        ...classification,
+        ...FLOW_OVERRIDES_BY_LAYOUT_ID[layout.layoutId],
     };
 }
 

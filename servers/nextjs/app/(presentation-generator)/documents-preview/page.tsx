@@ -1,12 +1,7 @@
-import React from 'react'
-import DocumentPreviewPage from './components/DocumentPreviewPage'
+import { redirect } from "next/navigation";
 
 const page = () => {
-  return (
-    <div>
-      <DocumentPreviewPage />
-    </div>
-  )
+  redirect("/upload");
 }
 
 export default page

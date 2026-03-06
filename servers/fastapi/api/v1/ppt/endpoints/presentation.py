@@ -1,18 +1,14 @@
 import asyncio
 from datetime import datetime
 import json
-import math
 import os
-import random
 import traceback
 from typing import Annotated, List, Literal, Optional, Tuple
-import dirtyjson
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Path, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
-from constants.presentation import DEFAULT_TEMPLATES
 from enums.webhook_event import WebhookEvent
 from models.api_error_model import APIErrorModel
 from models.generate_presentation_request import GeneratePresentationRequest
@@ -22,23 +18,18 @@ from models.presentation_outline_model import (
     PresentationOutlineModel,
     SlideOutlineModel,
 )
-from enums.tone import Tone
-from enums.verbosity import Verbosity
 from models.pptx_models import PptxPresentationModel
 from models.presentation_layout import PresentationLayoutModel
 from models.presentation_structure_model import PresentationStructureModel
 from models.presentation_with_slides import (
     PresentationWithSlides,
 )
-from models.sql.template import TemplateModel
 
 from services.documents_loader import DocumentsLoader
 from services.webhook_service import WebhookService
-from utils.get_layout_by_name import get_layout_by_name
 from services.image_generation_service import ImageGenerationService
 from utils.dict_utils import deep_update
 from utils.export_utils import export_presentation
-from utils.llm_calls.generate_presentation_outlines import generate_ppt_outline
 from utils.llm_calls.generate_presentation_outlines import (
     generate_ppt_outline_for_template_flow,
 )
@@ -54,15 +45,11 @@ from models.sql.async_presentation_generation_status import (
     AsyncPresentationGenerationTaskModel,
 )
 from utils.asset_directory_utils import get_exports_directory, get_images_directory
-from utils.llm_calls.generate_presentation_structure import (
-    generate_presentation_structure,
-)
 from utils.llm_calls.generate_slide_content import (
     get_slide_content_from_type_and_outline,
 )
 from utils.ppt_utils import (
     get_presentation_title_from_outlines,
-    select_toc_or_list_slide_layout_index,
 )
 from utils.process_slides import (
     process_slide_add_placeholder_assets,
@@ -129,135 +116,6 @@ async def delete_presentation(
     await sql_session.commit()
 
 
-@PRESENTATION_ROUTER.post("/create", response_model=PresentationModel)
-async def create_presentation(
-    content: Annotated[str, Body()],
-    n_slides: Annotated[int, Body()],
-    language: Annotated[str, Body()],
-    file_paths: Annotated[Optional[List[str]], Body()] = None,
-    tone: Annotated[Tone, Body()] = Tone.DEFAULT,
-    verbosity: Annotated[Verbosity, Body()] = Verbosity.STANDARD,
-    instructions: Annotated[Optional[str], Body()] = None,
-    include_table_of_contents: Annotated[bool, Body()] = False,
-    include_title_slide: Annotated[bool, Body()] = True,
-    web_search: Annotated[bool, Body()] = False,
-    theme: Annotated[Optional[dict], Body()] = None,
-    sql_session: AsyncSession = Depends(get_async_session),
-):
-
-    if include_table_of_contents and n_slides < 3:
-        raise HTTPException(
-            status_code=400,
-            detail="Number of slides cannot be less than 3 if table of contents is included",
-        )
-
-    presentation_id = uuid.uuid4()
-
-    presentation = PresentationModel(
-        id=presentation_id,
-        content=content,
-        n_slides=n_slides,
-        language=language,
-        file_paths=file_paths,
-        tone=tone.value,
-        verbosity=verbosity.value,
-        instructions=instructions,
-        include_table_of_contents=include_table_of_contents,
-        include_title_slide=include_title_slide,
-        web_search=web_search,
-        theme=theme,
-    )
-
-    sql_session.add(presentation)
-    await sql_session.commit()
-
-    return presentation
-
-
-@PRESENTATION_ROUTER.post("/prepare", response_model=PresentationModel)
-async def prepare_presentation(
-    presentation_id: Annotated[uuid.UUID, Body()],
-    outlines: Annotated[List[SlideOutlineModel], Body()],
-    layout: Annotated[PresentationLayoutModel, Body()],
-    title: Annotated[Optional[str], Body()] = None,
-    sql_session: AsyncSession = Depends(get_async_session),
-):
-    if not outlines:
-        raise HTTPException(status_code=400, detail="Outlines are required")
-
-    presentation = await sql_session.get(PresentationModel, presentation_id)
-    if not presentation:
-        raise HTTPException(status_code=404, detail="Presentation not found")
-
-    presentation_outline_model = PresentationOutlineModel(slides=outlines)
-
-    total_slide_layouts = len(layout.slides)
-    total_outlines = len(outlines)
-
-    if layout.ordered:
-        presentation_structure = layout.to_presentation_structure()
-    else:
-        presentation_structure: PresentationStructureModel = (
-            await generate_presentation_structure(
-                presentation_outline=presentation_outline_model,
-                presentation_layout=layout,
-                instructions=presentation.instructions,
-            )
-        )
-
-    presentation_structure.slides = presentation_structure.slides[: len(outlines)]
-    for index in range(total_outlines):
-        random_slide_index = random.randint(0, total_slide_layouts - 1)
-        if index >= total_outlines:
-            presentation_structure.slides.append(random_slide_index)
-            continue
-        if presentation_structure.slides[index] >= total_slide_layouts:
-            presentation_structure.slides[index] = random_slide_index
-
-    if presentation.include_table_of_contents:
-        n_toc_slides = presentation.n_slides - total_outlines
-        toc_slide_layout_index = select_toc_or_list_slide_layout_index(layout)
-        if toc_slide_layout_index != -1:
-            outline_index = 1 if presentation.include_title_slide else 0
-            for i in range(n_toc_slides):
-                outlines_to = outline_index + 10
-                if total_outlines == outlines_to:
-                    outlines_to -= 1
-
-                presentation_structure.slides.insert(
-                    i + 1 if presentation.include_title_slide else i,
-                    toc_slide_layout_index,
-                )
-                toc_outline = "Table of Contents\n\n"
-
-                for outline in presentation_outline_model.slides[
-                    outline_index:outlines_to
-                ]:
-                    page_number = (
-                        outline_index - i + n_toc_slides + 1
-                        if presentation.include_title_slide
-                        else outline_index - i + n_toc_slides
-                    )
-                    toc_outline += f"Slide page number: {page_number}\n Slide Content: {outline.content[:100]}\n\n"
-                    outline_index += 1
-
-                outline_index += 1
-
-                presentation_outline_model.slides.insert(
-                    i + 1 if presentation.include_title_slide else i,
-                    SlideOutlineModel(
-                        content=toc_outline,
-                    ),
-                )
-
-    sql_session.add(presentation)
-    presentation.outlines = presentation_outline_model.model_dump(mode="json")
-    presentation.title = title or presentation.title
-    presentation.set_layout(layout)
-    presentation.set_structure(presentation_structure)
-    await sql_session.commit()
-
-    return presentation
 
 
 @PRESENTATION_ROUTER.get("/stream/{id}", response_model=PresentationWithSlides)
@@ -462,44 +320,17 @@ async def check_if_api_request_is_valid(
     presentation_id = uuid.uuid4()
     print(f"Presentation ID: {presentation_id}")
 
-    # Making sure either content, slides markdown or files is provided
-    if not (request.content or request.slides_markdown or request.files):
+    if not request.layout.slides:
         raise HTTPException(
             status_code=400,
-            detail="Either content or slides markdown or files is required to generate presentation",
+            detail="Layout must contain at least one slide",
         )
 
-    if request.layout:
-        if not request.layout.slides:
-            raise HTTPException(
-                status_code=400,
-                detail="Layout must contain at least one slide",
-            )
-        request.n_slides = len(request.layout.slides)
-    elif request.n_slides <= 0:
+    if not (request.content or request.files):
         raise HTTPException(
             status_code=400,
-            detail="Number of slides must be greater than 0",
+            detail="Either content or files is required to generate presentation",
         )
-
-    # Checking if template is valid
-    if not request.layout and request.template not in DEFAULT_TEMPLATES:
-        request.template = request.template.lower()
-        if not request.template.startswith("custom-"):
-            raise HTTPException(
-                status_code=400,
-                detail="Template not found. Please use a valid template.",
-            )
-        template_id = request.template.replace("custom-", "")
-        try:
-            template = await sql_session.get(TemplateModel, uuid.UUID(template_id))
-            if not template:
-                raise Exception()
-        except Exception:
-            raise HTTPException(
-                status_code=400,
-                detail="Template not found. Please use a valid template.",
-            )
 
     return (presentation_id,)
 
@@ -511,109 +342,38 @@ async def generate_presentation_handler(
     sql_session: AsyncSession = Depends(get_async_session),
 ):
     try:
-        using_slides_markdown = False
         layout_model = request.layout
+        additional_context = ""
 
-        if request.slides_markdown:
-            using_slides_markdown = True
-            request.n_slides = len(request.slides_markdown)
+        if async_status:
+            async_status.message = "Generating presentation outlines"
+            async_status.updated_at = datetime.now()
+            sql_session.add(async_status)
+            await sql_session.commit()
 
-        if not layout_model:
-            layout_model = await get_layout_by_name(request.template)
-        else:
-            request.n_slides = len(layout_model.slides)
+        if request.files:
+            documents_loader = DocumentsLoader(file_paths=request.files)
+            await documents_loader.load_documents()
+            documents = documents_loader.documents
+            if documents:
+                additional_context = "\n\n".join(documents)
 
-        if not using_slides_markdown:
-            additional_context = ""
-
-            # Updating async status
-            if async_status:
-                async_status.message = "Generating presentation outlines"
-                async_status.updated_at = datetime.now()
-                sql_session.add(async_status)
-                await sql_session.commit()
-
-            if request.files:
-                documents_loader = DocumentsLoader(file_paths=request.files)
-                await documents_loader.load_documents()
-                documents = documents_loader.documents
-                if documents:
-                    additional_context = "\n\n".join(documents)
-
-            # Finding number of slides to generate by considering table of contents
-            n_slides_to_generate = request.n_slides
-            if request.include_table_of_contents and not request.layout:
-                needed_toc_count = math.ceil(
-                    (
-                        (request.n_slides - 1)
-                        if request.include_title_slide
-                        else request.n_slides
-                    )
-                    / 10
-                )
-                n_slides_to_generate -= math.ceil(
-                    (request.n_slides - needed_toc_count) / 10
-                )
-
-            if request.layout:
-                presentation_outlines = await generate_ppt_outline_for_template_flow(
-                    request.content,
-                    layout_model,
-                    request.language,
-                    additional_context,
-                    request.tone.value,
-                    request.verbosity.value,
-                    request.instructions,
-                    request.web_search,
-                )
-                total_outlines = len(layout_model.slides)
-            else:
-                presentation_outlines_text = ""
-                async for chunk in generate_ppt_outline(
-                    request.content,
-                    n_slides_to_generate,
-                    request.language,
-                    additional_context,
-                    request.tone.value,
-                    request.verbosity.value,
-                    request.instructions,
-                    request.include_title_slide,
-                    request.web_search,
-                ):
-
-                    if isinstance(chunk, HTTPException):
-                        raise chunk
-
-                    presentation_outlines_text += chunk
-
-                try:
-                    presentation_outlines_json = dict(
-                        dirtyjson.loads(presentation_outlines_text)
-                    )
-                except Exception:
-                    traceback.print_exc()
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Failed to generate presentation outlines. Please try again.",
-                    )
-                presentation_outlines = PresentationOutlineModel(
-                    **presentation_outlines_json
-                )
-                total_outlines = n_slides_to_generate
-
-        else:
-            # Setting outlines to slides markdown
-            presentation_outlines = PresentationOutlineModel(
-                slides=[
-                    SlideOutlineModel(content=slide)
-                    for slide in request.slides_markdown
-                ]
-            )
-            total_outlines = len(request.slides_markdown)
+        presentation_outlines = await generate_ppt_outline_for_template_flow(
+            request.content,
+            layout_model,
+            request.language,
+            additional_context,
+            request.tone.value,
+            request.verbosity.value,
+            request.instructions,
+            request.web_search,
+        )
+        total_outlines = len(layout_model.slides)
+        n_slides = len(layout_model.slides)
 
         # Updating async status
         if async_status:
-            async_status.message = "Selecting layout for each slide"
+            async_status.message = "Aligning generated content to template flow"
             async_status.updated_at = datetime.now()
             sql_session.add(async_status)
             await sql_session.commit()
@@ -621,72 +381,13 @@ async def generate_presentation_handler(
         print("-" * 40)
         print(f"Generated {total_outlines} outlines for the presentation")
 
-        total_slide_layouts = len(layout_model.slides)
-
-        # Generate Structure
-        if layout_model.ordered:
-            presentation_structure = layout_model.to_presentation_structure()
-        else:
-            presentation_structure: PresentationStructureModel = (
-                await generate_presentation_structure(
-                    presentation_outlines,
-                    layout_model,
-                    request.instructions,
-                    using_slides_markdown,
-                )
-            )
-
-        presentation_structure.slides = presentation_structure.slides[:total_outlines]
-        for index in range(total_outlines):
-            random_slide_index = random.randint(0, total_slide_layouts - 1)
-            if index >= total_outlines:
-                presentation_structure.slides.append(random_slide_index)
-                continue
-            if presentation_structure.slides[index] >= total_slide_layouts:
-                presentation_structure.slides[index] = random_slide_index
-
-        # Injecting table of contents to the presentation structure and outlines
-        if request.include_table_of_contents and not using_slides_markdown and not request.layout:
-            n_toc_slides = request.n_slides - total_outlines
-            toc_slide_layout_index = select_toc_or_list_slide_layout_index(layout_model)
-            if toc_slide_layout_index != -1:
-                outline_index = 1 if request.include_title_slide else 0
-                for i in range(n_toc_slides):
-                    outlines_to = outline_index + 10
-                    if total_outlines == outlines_to:
-                        outlines_to -= 1
-
-                    presentation_structure.slides.insert(
-                        i + 1 if request.include_title_slide else i,
-                        toc_slide_layout_index,
-                    )
-                    toc_outline = "Table of Contents\n\n"
-
-                    for outline in presentation_outlines.slides[
-                        outline_index:outlines_to
-                    ]:
-                        page_number = (
-                            outline_index - i + n_toc_slides + 1
-                            if request.include_title_slide
-                            else outline_index - i + n_toc_slides
-                        )
-                        toc_outline += f"Slide page number: {page_number}\n Slide Content: {outline.content[:100]}\n\n"
-                        outline_index += 1
-
-                    outline_index += 1
-
-                    presentation_outlines.slides.insert(
-                        i + 1 if request.include_title_slide else i,
-                        SlideOutlineModel(
-                            content=toc_outline,
-                        ),
-                    )
+        presentation_structure = layout_model.to_presentation_structure()
 
         # Create PresentationModel
         presentation = PresentationModel(
             id=presentation_id,
             content=request.content,
-            n_slides=request.n_slides,
+            n_slides=n_slides,
             language=request.language,
             title=get_presentation_title_from_outlines(presentation_outlines),
             file_paths=request.files,
@@ -696,8 +397,8 @@ async def generate_presentation_handler(
             tone=request.tone.value,
             verbosity=request.verbosity.value,
             instructions=request.instructions,
-            include_table_of_contents=request.include_table_of_contents if not request.layout else False,
-            include_title_slide=request.include_title_slide if not request.layout else False,
+            include_table_of_contents=False,
+            include_title_slide=False,
             web_search=request.web_search,
         )
 
@@ -714,8 +415,7 @@ async def generate_presentation_handler(
         # 7. Generate slide content concurrently (batched), then build slides and fetch assets
         slides: List[SlideModel] = []
 
-        slide_layout_indices = presentation_structure.slides
-        slide_layouts = [layout_model.slides[idx] for idx in slide_layout_indices]
+        slide_layouts = layout_model.slides[:total_outlines]
 
         # Schedule slide content generation and asset fetching in batches of 10
         batch_size = 10

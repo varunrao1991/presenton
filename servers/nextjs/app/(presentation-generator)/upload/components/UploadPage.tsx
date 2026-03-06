@@ -25,7 +25,7 @@ import { trackEvent, MixpanelEvent } from "@/utils/mixpanel";
 import { ConfigurationSelects } from "./ConfigurationSelects";
 import TemplateFlowConfigurator from "./TemplateFlowConfigurator";
 import { buildOrderedLayoutFromFlow, getEnabledTemplateFlow, getTemplateFlow, TemplateFlowStep } from "@/app/presentation-templates/flow";
-import { templates } from "@/app/presentation-templates";
+import { defaultTemplates } from "@/app/presentation-templates";
 import { TemplateLayoutsWithSettings } from "@/app/presentation-templates/utils";
 
 // Types for loading state
@@ -41,21 +41,18 @@ const UploadPage = () => {
   const router = useRouter();
   const pathname = usePathname();
   const defaultTemplate = useMemo(
-    () => templates.find((template) => template.settings.default) ?? templates[0],
+    () => defaultTemplates.find((template) => template.settings.default) ?? defaultTemplates[0],
     []
   );
 
   // State management
   const [files, setFiles] = useState<File[]>([]);
   const [config, setConfig] = useState<PresentationConfig>({
-    slides: null,
     language: LanguageType.English,
     prompt: "",
     tone: ToneType.Default,
     verbosity: VerbosityType.Standard,
     instructions: "",
-    includeTableOfContents: false,
-    includeTitleSlide: false,
     webSearch: false,
   });
 

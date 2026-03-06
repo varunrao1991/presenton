@@ -3,6 +3,16 @@ import { IconSearch, ImageGenerate, ImageSearch, PreviousGeneratedImagesResponse
 import { ApiResponseHandler } from "./api-error-handler";
 import { getApiUrl } from "@/utils/api";
 
+interface GeneratePresentationResponse {
+  presentation_id?: string;
+  path?: string;
+  edit_path?: string;
+}
+
+interface GeneratePresentationResponseWithEditPath extends GeneratePresentationResponse {
+  edit_path: string;
+}
+
 export class PresentationGenerationApi {
   static async uploadDoc(documents: File[]) {
     const formData = new FormData();
@@ -25,80 +35,6 @@ export class PresentationGenerationApi {
       return await ApiResponseHandler.handleResponse(response, "Failed to upload documents");
     } catch (error) {
       console.error("Upload error:", error);
-      throw error;
-    }
-  }
-
-  static async decomposeDocuments(documentKeys: string[]) {
-    try {
-      const response = await fetch(
-        getApiUrl("api/v1/ppt/files/decompose"),
-        {
-          method: "POST",
-          headers: getHeader(),
-          body: JSON.stringify({
-            file_paths: documentKeys,
-          }),
-          cache: "no-cache",
-        }
-      );
-      
-      return await ApiResponseHandler.handleResponse(response, "Failed to decompose documents");
-    } catch (error) {
-      console.error("Error in Decompose Files", error);
-      throw error;
-    }
-  }
- 
-   static async createPresentation({
-    content,
-    n_slides,
-    file_paths,
-    language,
-    tone,
-    verbosity,
-    instructions,
-    include_table_of_contents,
-    include_title_slide,
-    web_search,
-    
-  }: {
-    content: string;
-    n_slides: number | null;
-    file_paths?: string[];
-    language: string | null;
-    tone?: string | null;
-    verbosity?: string | null;
-    instructions?: string | null;
-    include_table_of_contents?: boolean;
-    include_title_slide?: boolean;
-    web_search?: boolean;
-  }) {
-    try {
-      const response = await fetch(
-        getApiUrl("api/v1/ppt/presentation/create"),
-        {
-          method: "POST",
-          headers: getHeader(),
-          body: JSON.stringify({
-            content,
-            n_slides,
-            file_paths,
-            language,
-            tone,
-            verbosity,
-            instructions,
-            include_table_of_contents,
-            include_title_slide,
-            web_search,
-          }),
-          cache: "no-cache",
-        }
-      );
-      
-      return await ApiResponseHandler.handleResponse(response, "Failed to create presentation");
-    } catch (error) {
-      console.error("error in presentation creation", error);
       throw error;
     }
   }
@@ -128,6 +64,75 @@ export class PresentationGenerationApi {
     }
   }
 
+  static async generatePresentation({
+    content,
+    file_paths,
+    language,
+    tone,
+    verbosity,
+    instructions,
+    web_search,
+    layout,
+  }: {
+    content: string;
+    file_paths?: string[];
+    language: string | null;
+    tone?: string | null;
+    verbosity?: string | null;
+    instructions?: string | null;
+    web_search?: boolean;
+    layout: {
+      name: string;
+      ordered: boolean;
+      slides: Array<{
+        id: string;
+        name?: string;
+        description?: string;
+        json_schema: Record<string, unknown>;
+      }>;
+    };
+  }): Promise<GeneratePresentationResponseWithEditPath> {
+    try {
+      const response = await fetch(
+        getApiUrl("api/v1/ppt/presentation/generate"),
+        {
+          method: "POST",
+          headers: getHeader(),
+          body: JSON.stringify({
+            content,
+            file_paths,
+            files: file_paths,
+            language,
+            tone,
+            verbosity,
+            instructions,
+            web_search,
+            layout,
+          }),
+          cache: "no-cache",
+        }
+      );
+
+      const result = await ApiResponseHandler.handleResponse(
+        response,
+        "Failed to generate presentation"
+      ) as GeneratePresentationResponse;
+
+      if (!result.edit_path && result.presentation_id) {
+        result.edit_path = `/presentation?id=${result.presentation_id}`;
+      }
+
+      if (!result.edit_path || typeof result.edit_path !== "string") {
+        throw new Error("Presentation generated, but navigation path is missing in the API response");
+      }
+
+      return result as GeneratePresentationResponseWithEditPath;
+    } catch (error) {
+      console.error("error in presentation generation", error);
+      throw error;
+    }
+  }
+
   static async updatePresentationContent(body: any) {
     try {
       console.log("Updating presentation with data:", body);
@@ -148,25 +153,6 @@ export class PresentationGenerationApi {
     }
   }
 
-  static async presentationPrepare(presentationData: any) {
-    try {
-      const response = await fetch(
-        getApiUrl("api/v1/ppt/presentation/prepare"),
-        {
-          method: "POST",
-          headers: getHeader(),
-          body: JSON.stringify(presentationData),
-          cache: "no-cache",
-        }
-      );
-      
-      return await ApiResponseHandler.handleResponse(response, "Failed to prepare presentation");
-    } catch (error) {
-      console.error("error in data generation", error);
-      throw error;
-    }
-  }
-  
   // IMAGE AND ICON SEARCH
   
   
