@@ -2,6 +2,16 @@ import { getHeader, getHeaderForFormData } from "./header";
 import { IconSearch, ImageGenerate, ImageSearch, PreviousGeneratedImagesResponse } from "./params";
 import { ApiResponseHandler } from "./api-error-handler";
 
+interface GeneratePresentationResponse {
+  presentation_id?: string;
+  path?: string;
+  edit_path?: string;
+}
+
+interface GeneratePresentationResponseWithEditPath extends GeneratePresentationResponse {
+  edit_path: string;
+}
+
 export class PresentationGenerationApi {
   static async uploadDoc(documents: File[]) {
     const formData = new FormData();
@@ -129,7 +139,7 @@ export class PresentationGenerationApi {
         json_schema: Record<string, unknown>;
       }>;
     };
-  }) {
+  }): Promise<GeneratePresentationResponseWithEditPath> {
     try {
       const response = await fetch(
         `/api/v1/ppt/presentation/generate`,
@@ -151,7 +161,20 @@ export class PresentationGenerationApi {
         }
       );
 
-      return await ApiResponseHandler.handleResponse(response, "Failed to generate presentation");
+      const result = await ApiResponseHandler.handleResponse(
+        response,
+        "Failed to generate presentation"
+      ) as GeneratePresentationResponse;
+
+      if (!result.edit_path && result.presentation_id) {
+        result.edit_path = `/presentation?id=${result.presentation_id}`;
+      }
+
+      if (!result.edit_path || typeof result.edit_path !== "string") {
+        throw new Error("Presentation generated, but navigation path is missing in the API response");
+      }
+
+      return result as GeneratePresentationResponseWithEditPath;
     } catch (error) {
       console.error("error in presentation generation", error);
       throw error;

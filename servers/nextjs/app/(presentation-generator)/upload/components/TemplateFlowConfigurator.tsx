@@ -1,7 +1,7 @@
 "use client";
 
 import React, { memo } from "react";
-import { ArrowDown, ArrowUp, Lock, Sparkles } from "lucide-react";
+import { ArrowDown, ArrowUp, Lock } from "lucide-react";
 import { templates } from "@/app/presentation-templates";
 import { TemplateLayoutsWithSettings, TemplateWithData } from "@/app/presentation-templates/utils";
 import { TemplateFlowStep } from "@/app/presentation-templates/flow";
@@ -9,15 +9,22 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 
+const PREVIEW_SCALE = 0.145;
+const PREVIEW_DIMENSION = `${100 / PREVIEW_SCALE}%`;
+
 const LayoutPreview = memo(({ layout }: { layout: TemplateWithData }) => {
     const LayoutComponent = layout.component;
 
     return (
-        <div className="relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50 aspect-video">
-            <div className="absolute inset-0 z-10 bg-transparent" />
+        <div className="relative overflow-hidden rounded-md border border-slate-200 bg-white aspect-[16/9] min-h-[150px] shadow-sm">
+            <div className="pointer-events-none absolute inset-0 z-10 ring-1 ring-inset ring-slate-200/70" />
             <div
-                className="origin-top-left scale-[0.12]"
-                style={{ width: "833.33%", height: "833.33%" }}
+                className="origin-top-left"
+                style={{
+                    width: PREVIEW_DIMENSION,
+                    height: PREVIEW_DIMENSION,
+                    transform: `scale(${PREVIEW_SCALE})`,
+                }}
             >
                 <LayoutComponent data={layout.sampleData} />
             </div>
@@ -43,15 +50,15 @@ function TemplateFlowConfigurator({
     onMoveStep,
 }: TemplateFlowConfiguratorProps) {
     return (
-        <div className="space-y-6">
-            <div className="space-y-2">
-                <h3 className="text-base font-normal font-unbounded text-slate-900">Template</h3>
-                <p className="text-sm text-slate-500 font-syne">
-                    Pick the built-in template first. Then adjust the template flow by enabling optional slides and changing the order.
+        <div className="space-y-5">
+            <div className="space-y-1.5">
+                <h3 className="text-base font-medium font-unbounded text-slate-900">Template</h3>
+                <p className="max-w-3xl text-sm text-slate-500 font-syne">
+                    Pick the built-in template first, then decide which optional slides stay in the flow and how the sequence should be ordered.
                 </p>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+            <div className="grid grid-cols-1 gap-4 2xl:grid-cols-2">
                 {templates.map((template) => {
                     const isSelected = template.id === selectedTemplateId;
 
@@ -59,29 +66,33 @@ function TemplateFlowConfigurator({
                         <Card
                             key={template.id}
                             className={[
-                                "cursor-pointer overflow-hidden border transition-all duration-200",
+                                "cursor-pointer overflow-hidden border bg-white transition-all duration-150",
                                 isSelected
-                                    ? "border-[#5141E5] shadow-[0_0_0_1px_rgba(81,65,229,0.2)]"
-                                    : "border-slate-200 hover:border-slate-300",
+                                    ? "border-slate-900 shadow-[0_0_0_1px_rgba(15,23,42,0.08)]"
+                                    : "border-slate-200 hover:border-slate-300 hover:shadow-sm",
                             ].join(" ")}
                             onClick={() => onSelectTemplate(template)}
                         >
-                            <div className="border-b border-slate-200 bg-slate-50/70 p-4">
-                                <div className="flex items-start justify-between gap-4">
+                            <div className="border-b border-slate-200 bg-slate-50/70 px-4 py-3.5">
+                                <div className="flex items-start justify-between gap-3">
                                     <div>
                                         <h4 className="text-sm font-semibold font-syne text-slate-900">{template.name}</h4>
-                                        <p className="mt-1 text-xs text-slate-500 font-syne">{template.description}</p>
+                                        <p className="mt-1 text-xs leading-5 text-slate-500 font-syne">{template.description}</p>
                                     </div>
-                                    {isSelected ? (
-                                        <span className="inline-flex items-center gap-1 rounded-full bg-[#E9E2F8] px-2.5 py-1 text-xs font-medium text-[#5141E5]">
-                                            <Sparkles className="h-3.5 w-3.5" />
-                                            Active
+                                    <div className="flex flex-col items-end gap-2">
+                                        {isSelected ? (
+                                            <span className="inline-flex rounded-full border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium uppercase tracking-wide text-slate-700">
+                                                Selected
+                                            </span>
+                                        ) : null}
+                                        <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                                            {Math.min(template.layouts.length, 4)} preview slides
                                         </span>
-                                    ) : null}
+                                    </div>
                                 </div>
                             </div>
 
-                            <div className="grid grid-cols-2 gap-2 p-4">
+                            <div className="grid grid-cols-2 gap-3 p-3">
                                 {template.layouts.slice(0, 4).map((layout) => (
                                     <LayoutPreview key={layout.layoutId} layout={layout} />
                                 ))}

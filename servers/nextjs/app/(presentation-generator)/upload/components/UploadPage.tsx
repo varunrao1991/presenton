@@ -181,8 +181,9 @@ const UploadPage = () => {
       layout: buildOrderedLayoutFromFlow(selectedTemplate!, selectedFlow),
     });
 
-    trackEvent(MixpanelEvent.Navigation, { from: pathname, to: response.edit_path });
-    router.push(response.edit_path);
+    const editPath = response.edit_path;
+    trackEvent(MixpanelEvent.Navigation, { from: pathname, to: editPath });
+    router.push(editPath);
   };
 
   /**
@@ -202,7 +203,7 @@ const UploadPage = () => {
   };
 
   return (
-    <Wrapper className="pb-10 lg:max-w-[70%] xl:max-w-[65%]">
+    <Wrapper className="pb-10 lg:max-w-[82%] 2xl:max-w-[88rem]">
       <OverlayLoader
         show={loadingState.isLoading}
         text={loadingState.message}
